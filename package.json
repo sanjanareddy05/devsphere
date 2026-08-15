@@ -5,12 +5,18 @@
   "description": "DevSphere — Distributed developer collaboration platform",
   "scripts": {
     "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:dev": "docker compose -f infra/docker-compose.yml up -d postgres mongo redis kafka",
     "infra:down": "docker compose -f infra/docker-compose.yml down",
     "auth": "cd services/auth-service && npm run dev",
     "gateway": "cd services/api-gateway && npm run dev",
     "chat": "cd services/chat-service && npm run dev",
+    "file": "cd services/file-service && npm run dev",
+    "notifications": "cd services/notification-service && npm run dev",
     "frontend": "cd frontend && npm run dev",
-    "install:all": "npm i && cd services/auth-service && npm i && cd ../api-gateway && npm i && cd ../chat-service && npm i && cd ../../frontend && npm i",
+    "dev:all": "node scripts/dev-all.js",
+    "install:all": "npm i && cd services/auth-service && npm i && cd ../api-gateway && npm i && cd ../chat-service && npm i && cd ../notification-service && npm i && cd ../file-service && npm i && cd ../../frontend && npm i",
+    "build:all": "cd services/auth-service && npm run build && cd ../api-gateway && npm run build && cd ../chat-service && npm run build && cd ../notification-service && npm run build && cd ../file-service && npm run build && cd ../../frontend && npm run build",
+    "test:all": "cd services/auth-service && npm test && cd ../api-gateway && npm test && cd ../chat-service && npm test",
     "seed:demo": "cd services/auth-service && node scripts/seed-demo-data.js",
     "load:test": "cd services/auth-service && node scripts/load-test.js"
   }

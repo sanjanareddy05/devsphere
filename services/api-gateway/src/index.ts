@@ -4,49 +4,45 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
+import { RedisStore } from 'rate-limit-redis';
 import { rateLimit } from 'express-rate-limit';
+import type { RequestHandler } from 'express';
 import { workspaceRouter } from './routes/workspaces';
 import { requestLoggerMiddleware } from './logger';
 import { requestLogger } from './middleware/requestLogger';
 import { notFoundHandler, errorHandler } from './middleware/errorHandling';
+import { metricsHandler, metricsMiddleware } from './metrics';
+import { optionalEnv, requireEnv } from './config';
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
+const DATABASE_URL = optionalEnv('DATABASE_URL', 'postgresql://devsphere:devsphere@localhost:5432/devsphere');
+const REDIS_URL = optionalEnv('REDIS_URL', 'redis://localhost:6379');
+const FRONTEND_URL = optionalEnv('FRONTEND_URL', 'http://localhost:5173');
+requireEnv('JWT_ACCESS_SECRET');
 
 // PostgreSQL
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new Pool({ connectionString: DATABASE_URL });
 
-// Redis (for rate limiting; gracefully degrades if not connected)
-let redisClient: ReturnType<typeof createClient> | null = null;
-(async () => {
-  try {
-    redisClient = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
-    redisClient.on('error', (err) => console.warn('[redis] connection error:', err.message));
-    await redisClient.connect();
-    console.log('[api-gateway] Redis connected ✓');
-  } catch {
-    console.warn('[api-gateway] Redis unavailable — rate limiting will use memory store');
-  }
-})();
+// Redis-backed rate limiting is initialized during startup so the gateway does
+// not silently fall back to per-process memory limits in production.
+const redisClient = createClient({ url: REDIS_URL });
+redisClient.on('error', (err) => console.error('[redis] connection error:', err.message));
+
+let rateLimiter: RequestHandler = (_req, _res, next) => next();
 
 // Security middleware
 app.use(helmet());
 app.use(requestLoggerMiddleware);
 app.use(requestLogger);
+app.use(metricsMiddleware);
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: FRONTEND_URL,
   credentials: true,
 }));
 app.use(express.json({ limit: '10kb' }));
 
-// Rate limiting: 100 req/min per IP
-app.use(rateLimit({
-  windowMs: 60 * 1000,
-  max: 100,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many requests, please slow down.' },
-}));
+app.use((req, res, next) => rateLimiter(req, res, next));
 
 // Health
 app.get('/health', async (_req, res) => {
@@ -65,6 +61,7 @@ app.get('/health', async (_req, res) => {
   }
   res.json({ status: 'ok', service: 'api-gateway', checks, ts: new Date().toISOString() });
 });
+app.get('/metrics', metricsHandler);
 
 // Routes
 app.use('/workspaces', workspaceRouter(pool));
@@ -76,14 +73,35 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 async function start() {
-  await pool.query('SELECT 1');
-  console.log('[api-gateway] PostgreSQL connected ✓');
-  app.listen(PORT, () => {
-    console.log(`[api-gateway] Running on http://localhost:${PORT}`);
-  });
+  try {
+    await pool.query('SELECT 1');
+    console.log('[api-gateway] PostgreSQL connected ✓');
+
+    await redisClient.connect();
+    console.log('[api-gateway] Redis connected ✓');
+
+    const redisStore = new RedisStore({
+      sendCommand: async (...args: string[]) => redisClient.sendCommand(args),
+    });
+
+    rateLimiter = rateLimit({
+      windowMs: 60 * 1000,
+      max: 100,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: 'Too many requests, please slow down.' },
+      store: redisStore,
+    });
+
+    app.listen(PORT, () => {
+      console.log(`[api-gateway] Running on http://localhost:${PORT}`);
+    });
+  } catch (err) {
+    console.error('[api-gateway] Failed to start:', err);
+    setTimeout(() => {
+      void start();
+    }, 3000);
+  }
 }
 
-start().catch((err) => {
-  console.error('[api-gateway] Failed to start:', err);
-  process.exit(1);
-});
+start();

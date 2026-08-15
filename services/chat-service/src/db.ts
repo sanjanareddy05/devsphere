@@ -1,4 +1,5 @@
 import { MongoClient, Db, Collection, ObjectId } from 'mongodb';
+import { optionalEnv } from './config';
 
 export interface Message {
   _id?: ObjectId;
@@ -14,10 +15,11 @@ export interface Message {
 }
 
 let db: Db;
+let client: MongoClient | null = null;
 
 export async function connectMongo(): Promise<Db> {
-  const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/devsphere';
-  const client = new MongoClient(uri);
+  const uri = optionalEnv('MONGODB_URI', 'mongodb://localhost:27017/devsphere');
+  client = new MongoClient(uri);
   await client.connect();
   db = client.db();
 
@@ -28,6 +30,14 @@ export async function connectMongo(): Promise<Db> {
 
   console.log('[chat-service] MongoDB connected ✓');
   return db;
+}
+
+export async function pingMongo(): Promise<void> {
+  if (!client) {
+    throw new Error('MongoDB client is not initialized');
+  }
+
+  await client.db().admin().ping();
 }
 
 export function getMessages(): Collection<Message> {

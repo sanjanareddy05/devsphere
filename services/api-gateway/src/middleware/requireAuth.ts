@@ -1,5 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { requireEnv } from '../config';
+
+const JWT_ACCESS_SECRET = requireEnv('JWT_ACCESS_SECRET');
 
 interface TokenPayload {
   userId: string;
@@ -24,7 +27,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 
   const token = authHeader.slice(7);
   try {
-    const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET!) as TokenPayload;
+    const payload = jwt.verify(token, JWT_ACCESS_SECRET) as TokenPayload;
     req.userId = payload.userId;
     req.userEmail = payload.email;
     // Forward user info to downstream services via headers

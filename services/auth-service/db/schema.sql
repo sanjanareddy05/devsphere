@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS channels (
   created_at   TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_channels_workspace ON channels(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_workspace_name ON channels(workspace_id, name);
 
 -- Refresh tokens (for rotation)
 CREATE TABLE IF NOT EXISTS refresh_tokens (

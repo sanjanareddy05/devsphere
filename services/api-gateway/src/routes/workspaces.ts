@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createTransport, type Transporter } from 'nodemailer';
 import { requireAuth } from '../middleware/requireAuth';
 import { logAuditEvent } from '../audit';
+import { getWorkspaceRole, requireWorkspaceRole } from '../rbac';
 
 let transporter: Transporter | null = null;
 
@@ -154,11 +155,8 @@ export function workspaceRouter(pool: Pool) {
   // GET /workspaces/:id — workspace detail with member count
   router.get('/:id', async (req: Request, res: Response): Promise<void> => {
     try {
-      const { rows: [membership] } = await pool.query(
-        `SELECT m.role FROM memberships m WHERE m.user_id = $1 AND m.workspace_id = $2`,
-        [req.userId, req.params.id]
-      );
-      if (!membership) {
+      const role = await getWorkspaceRole(pool, req.userId, req.params.id);
+      if (!role) {
         res.status(403).json({ error: 'Access denied' });
         return;
       }
@@ -171,7 +169,7 @@ export function workspaceRouter(pool: Pool) {
          GROUP BY w.id`,
         [req.params.id]
       );
-      res.json({ workspace: { ...workspace, role: membership.role } });
+      res.json({ workspace: { ...workspace, role } });
     } catch (err) {
       console.error('[workspace:get]', err);
       res.status(500).json({ error: 'Internal server error' });
@@ -187,11 +185,8 @@ export function workspaceRouter(pool: Pool) {
     }
 
     try {
-      const { rows: [requesterMembership] } = await pool.query(
-        `SELECT role FROM memberships WHERE user_id = $1 AND workspace_id = $2`,
-        [req.userId, req.params.id]
-      );
-      if (!requesterMembership || requesterMembership.role !== 'admin') {
+      const role = await requireWorkspaceRole(pool, req.userId, req.params.id, ['admin']);
+      if (!role) {
         res.status(403).json({ error: 'Only workspace admins can invite members' });
         return;
       }
@@ -305,11 +300,8 @@ export function workspaceRouter(pool: Pool) {
   // GET /workspaces/:id/members — list members
   router.get('/:id/members', async (req: Request, res: Response): Promise<void> => {
     try {
-      const { rows: [membership] } = await pool.query(
-        `SELECT role FROM memberships WHERE user_id = $1 AND workspace_id = $2`,
-        [req.userId, req.params.id]
-      );
-      if (!membership) {
+      const role = await getWorkspaceRole(pool, req.userId, req.params.id);
+      if (!role) {
         res.status(403).json({ error: 'Access denied' });
         return;
       }
@@ -338,15 +330,12 @@ export function workspaceRouter(pool: Pool) {
     }
 
     try {
-      const { rows: [membership] } = await pool.query(
-        `SELECT role FROM memberships WHERE user_id = $1 AND workspace_id = $2`,
-        [req.userId, req.params.id]
-      );
-      if (!membership) {
+      const role = await getWorkspaceRole(pool, req.userId, req.params.id);
+      if (!role) {
         res.status(403).json({ error: 'Access denied' });
         return;
       }
-      if (membership.role !== 'admin' && parsed.data.is_private) {
+      if (role !== 'admin' && parsed.data.is_private) {
         res.status(403).json({ error: 'Only admins can create private channels' });
         return;
       }
@@ -372,11 +361,8 @@ export function workspaceRouter(pool: Pool) {
   // GET /workspaces/:id/channels — list channels
   router.get('/:id/channels', async (req: Request, res: Response): Promise<void> => {
     try {
-      const { rows: [membership] } = await pool.query(
-        `SELECT role FROM memberships WHERE user_id = $1 AND workspace_id = $2`,
-        [req.userId, req.params.id]
-      );
-      if (!membership) {
+      const role = await getWorkspaceRole(pool, req.userId, req.params.id);
+      if (!role) {
         res.status(403).json({ error: 'Access denied' });
         return;
       }

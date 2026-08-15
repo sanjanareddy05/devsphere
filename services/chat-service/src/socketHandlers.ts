@@ -2,6 +2,10 @@ import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
 import { getMessages, Message } from './db';
+import { canAccessChannel, channelBelongsToWorkspace } from './authz';
+import { requireEnv } from './config';
+
+const JWT_ACCESS_SECRET = requireEnv('JWT_ACCESS_SECRET');
 
 interface TokenPayload {
   userId: string;
@@ -42,7 +46,7 @@ export function registerSocketHandlers(io: Server) {
     if (!token) return next(new Error('Authentication token required'));
 
     try {
-      const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET!) as TokenPayload;
+      const payload = jwt.verify(token, JWT_ACCESS_SECRET) as TokenPayload;
       (socket as AuthSocket).userId = payload.userId;
       (socket as AuthSocket).userEmail = payload.email;
       (socket as AuthSocket).userName = payload.name || payload.email.split('@')[0];
@@ -65,6 +69,10 @@ export function registerSocketHandlers(io: Server) {
     // ── JOIN CHANNEL ──────────────────────────────────────────────
     socket.on('join_channel', async ({ channelId }: { channelId: string }) => {
       if (!channelId) return;
+      if (!(await canAccessChannel(userId, channelId))) {
+        socket.emit('error', { message: 'Access denied' });
+        return;
+      }
       await socket.join(`channel:${channelId}`);
       socket.emit('joined_channel', { channelId });
     });
@@ -84,6 +92,10 @@ export function registerSocketHandlers(io: Server) {
       content: string;
     }) => {
       if (!channelId || !content?.trim()) return;
+      if (!(await canAccessChannel(userId, channelId)) || !(await channelBelongsToWorkspace(channelId, workspaceId))) {
+        socket.emit('error', { message: 'Access denied' });
+        return;
+      }
 
       const message: Message = {
         channelId,

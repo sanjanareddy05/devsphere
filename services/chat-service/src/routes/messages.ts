@@ -2,15 +2,18 @@ import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
 import { getMessages } from '../db';
+import { canAccessChannel } from '../authz';
+import { requireEnv } from '../config';
 
 const router = Router();
+const JWT_ACCESS_SECRET = requireEnv('JWT_ACCESS_SECRET');
 
 // Auth middleware (inline for chat service)
 function requireAuth(req: Request, res: Response, next: () => void): void {
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (!token) { res.status(401).json({ error: 'Unauthorized' }); return; }
   try {
-    const payload = jwt.verify(token, process.env.JWT_ACCESS_SECRET!) as { userId: string };
+    const payload = jwt.verify(token, JWT_ACCESS_SECRET) as { userId: string };
     (req as Request & { userId: string }).userId = payload.userId;
     next();
   } catch {
@@ -29,6 +32,12 @@ router.get('/channels/:channelId/messages', requireAuth, async (req: Request, re
   const cursor = req.query.cursor as string | undefined;
 
   try {
+    const allowed = await canAccessChannel((req as Request & { userId: string }).userId, channelId);
+    if (!allowed) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+
     const filter: Record<string, unknown> = { channelId };
 
     if (cursor) {

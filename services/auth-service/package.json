@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc",
+    "test": "npm run build && node --test dist/**/*.test.js",
     "start": "node dist/index.js",
     "db:migrate": "cross-env DATABASE_URL=postgresql://devsphere:devsphere@localhost:5432/devsphere node scripts/db-migrate.js"
   },
   "dependencies": {
-    "bcrypt": "^5.1.1",
+    "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -27,8 +28,8 @@
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.14.2",
     "@types/pg": "^8.11.6",
+    "cross-env": "^10.1.0",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.4.5",
-    "cross-env": "^10.1.0"
+    "typescript": "^5.4.5"
   }
 }

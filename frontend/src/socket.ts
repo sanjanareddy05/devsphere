@@ -1,11 +1,13 @@
 import { io, Socket } from 'socket.io-client';
+import { socketBaseUrl } from '@/config';
 
 let socket: Socket | null = null;
 
 export function getSocket(token: string): Socket {
   if (socket?.connected) return socket;
 
-  socket = io('http://localhost:3002', {
+  socket = io(socketBaseUrl, {
+    path: '/socket.io',
     auth: { token },
     autoConnect: true,
     reconnection: true,

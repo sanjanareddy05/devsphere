@@ -2,71 +2,37 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
-  pull_request:
     branches: [main]
+  pull_request:
 
 jobs:
-  auth-service:
-    name: Auth Service
+  build-test:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/auth-service
+    strategy:
+      matrix:
+        workspace:
+          - services/auth-service
+          - services/api-gateway
+          - services/chat-service
+          - services/notification-service
+          - services/file-service
+          - frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: services/auth-service/package-lock.json
+          cache-dependency-path: ${{ matrix.workspace }}/package-lock.json
       - run: npm ci
+        working-directory: ${{ matrix.workspace }}
       - run: npm run build
+        working-directory: ${{ matrix.workspace }}
+      - run: npm test --if-present
+        working-directory: ${{ matrix.workspace }}
 
-  api-gateway:
-    name: API Gateway
+  compose-validate:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/api-gateway
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: services/api-gateway/package-lock.json
-      - run: npm ci
-      - run: npm run build
-
-  chat-service:
-    name: Chat Service
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/chat-service
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: services/chat-service/package-lock.json
-      - run: npm ci
-      - run: npm run build
-
-  frontend:
-    name: Frontend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run build
+      - run: docker compose --env-file .env.production.example -f infra/docker-compose.prod.yml config

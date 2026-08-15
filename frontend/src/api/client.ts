@@ -1,7 +1,8 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '@/store/authStore';
+import { apiBaseUrl } from '@/config';
 
-const api = axios.create({ baseURL: '/', withCredentials: true });
+const api = axios.create({ baseURL: apiBaseUrl, withCredentials: true });
 
 // Attach access token to every request
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
