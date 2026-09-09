@@ -41,39 +41,39 @@ export const workspaceApi = {
   buildInviteUrl: (token: string) => `${window.location.origin}/accept-invite?token=${token}`,
 
   list: () =>
-    api.get<{ workspaces: Workspace[] }>('/api/workspaces').then((r) => r.data.workspaces),
+    api.get<{ workspaces: Workspace[] }>('/workspaces').then((r) => r.data.workspaces),
 
   pendingInvites: () =>
-    api.get<{ invites: PendingInvite[] }>('/api/workspaces/invites').then((r) => r.data.invites),
+    api.get<{ invites: PendingInvite[] }>('/workspaces/invites').then((r) => r.data.invites),
 
   create: (name: string) =>
     api
-      .post<{ workspace: Workspace; channels: Channel[] }>('/api/workspaces', { name })
+      .post<{ workspace: Workspace; channels: Channel[] }>('/workspaces', { name })
       .then((r) => r.data),
 
   get: (id: string) =>
-    api.get<{ workspace: Workspace }>(`/api/workspaces/${id}`).then((r) => r.data.workspace),
+    api.get<{ workspace: Workspace }>(`/workspaces/${id}`).then((r) => r.data.workspace),
 
   invite: (workspaceId: string, email: string, role: 'admin' | 'member' = 'member') =>
-    api.post(`/api/workspaces/${workspaceId}/invite`, { email, role }).then((r) => r.data),
+    api.post(`/workspaces/${workspaceId}/invite`, { email, role }).then((r) => r.data),
 
   acceptInvite: (token: string) =>
-    api.post('/api/workspaces/accept-invite', { token }).then((r) => r.data),
+    api.post('/workspaces/accept-invite', { token }).then((r) => r.data),
 
   members: (workspaceId: string) =>
     api
-      .get<{ members: Member[] }>(`/api/workspaces/${workspaceId}/members`)
+      .get<{ members: Member[] }>(`/workspaces/${workspaceId}/members`)
       .then((r) => r.data.members),
 
   channels: {
     list: (workspaceId: string) =>
       api
-        .get<{ channels: Channel[] }>(`/api/workspaces/${workspaceId}/channels`)
+        .get<{ channels: Channel[] }>(`/workspaces/${workspaceId}/channels`)
         .then((r) => r.data.channels),
 
     create: (workspaceId: string, data: { name: string; description?: string; is_private?: boolean }) =>
       api
-        .post<{ channel: Channel }>(`/api/workspaces/${workspaceId}/channels`, data)
+        .post<{ channel: Channel }>(`/workspaces/${workspaceId}/channels`, data)
         .then((r) => r.data.channel),
   },
 };

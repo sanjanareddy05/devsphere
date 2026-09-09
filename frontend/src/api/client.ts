@@ -1,8 +1,14 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '@/store/authStore';
-import { apiBaseUrl } from '@/config';
+import { apiBaseUrl, authBaseUrl, chatBaseUrl } from '@/config';
 
-const api = axios.create({ baseURL: apiBaseUrl, withCredentials: true });
+function createClient(baseURL: string) {
+  return axios.create({ baseURL, withCredentials: true });
+}
+
+const api = createClient(apiBaseUrl);
+const authApiClient = createClient(authBaseUrl);
+const chatApiClient = createClient(chatBaseUrl);
 
 // Attach access token to every request
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -42,7 +48,7 @@ api.interceptors.response.use(
 
       try {
         const { data } = await axios.post<{ accessToken: string }>(
-          '/auth/refresh',
+          `${authBaseUrl}/refresh`,
           {},
           { withCredentials: true }
         );
@@ -65,3 +71,4 @@ api.interceptors.response.use(
 );
 
 export default api;
+export { authApiClient, chatApiClient };

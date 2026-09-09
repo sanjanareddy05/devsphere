@@ -1,4 +1,4 @@
-import api from './client';
+import { chatApiClient } from './client';
 
 export interface Message {
   _id: string;
@@ -21,7 +21,7 @@ export interface MessagesResponse {
 
 export const messagesApi = {
   history: (channelId: string, cursor?: string, limit = 30) =>
-    api
+    chatApiClient
       .get<MessagesResponse>(`/channels/${channelId}/messages`, {
         params: { cursor, limit },
       })

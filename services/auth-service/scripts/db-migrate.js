@@ -12,7 +12,10 @@ const schemaPath = path.resolve(__dirname, '..', 'db', 'schema.sql');
 const schemaSql = fs.readFileSync(schemaPath, 'utf8');
 
 async function migrate() {
-  const client = new Client({ connectionString: databaseUrl });
+  const client = new Client({
+    connectionString: databaseUrl,
+    ssl: process.env.DATABASE_SSL === 'true',
+  });
   await client.connect();
 
   try {

@@ -10,6 +10,7 @@ import { metricsHandler, metricsMiddleware } from './metrics';
 import { optionalEnv } from './config';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const FRONTEND_URL = optionalEnv('FRONTEND_URL', 'http://localhost:5173');
 
@@ -45,7 +46,7 @@ async function start() {
     await pool.query('SELECT 1');
     console.log('[auth-service] PostgreSQL connected ✓');
 
-    app.listen(PORT, () => {
+    app.listen(PORT, '0.0.0.0', () => {
       console.log(`[auth-service] Running on http://localhost:${PORT}`);
     });
   } catch (err) {

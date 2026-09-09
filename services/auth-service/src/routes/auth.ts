@@ -29,10 +29,11 @@ function setCookieAndRespond(
   accessToken: string,
   refreshToken: string
 ) {
+  const crossSiteCookie = process.env.COOKIE_SAME_SITE === 'none';
   res.cookie('refresh_token', refreshToken, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production' || crossSiteCookie,
+    sameSite: crossSiteCookie ? 'none' : 'strict',
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in ms
     path: '/auth/refresh',
   });

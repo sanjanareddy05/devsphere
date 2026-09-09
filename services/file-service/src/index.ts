@@ -21,6 +21,6 @@ app.post('/files/presign', (_req, res) => {
   res.status(501).json({ error: 'File uploads are scaffolded for Phase 2; configure object storage before enabling.' });
 });
 
-app.listen(port, () => {
+app.listen(port, '0.0.0.0', () => {
   console.log(`[file-service] Running on http://localhost:${port}`);
 });

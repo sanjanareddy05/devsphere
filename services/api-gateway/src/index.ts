@@ -15,6 +15,7 @@ import { metricsHandler, metricsMiddleware } from './metrics';
 import { optionalEnv, requireEnv } from './config';
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const DATABASE_URL = optionalEnv('DATABASE_URL', 'postgresql://devsphere:devsphere@localhost:5432/devsphere');
 const REDIS_URL = optionalEnv('REDIS_URL', 'redis://localhost:6379');
@@ -22,7 +23,7 @@ const FRONTEND_URL = optionalEnv('FRONTEND_URL', 'http://localhost:5173');
 requireEnv('JWT_ACCESS_SECRET');
 
 // PostgreSQL
-const pool = new Pool({ connectionString: DATABASE_URL });
+const pool = new Pool({ connectionString: DATABASE_URL, ssl: process.env.DATABASE_SSL === 'true' });
 
 // Redis-backed rate limiting is initialized during startup so the gateway does
 // not silently fall back to per-process memory limits in production.
@@ -93,7 +94,7 @@ async function start() {
       store: redisStore,
     });
 
-    app.listen(PORT, () => {
+    app.listen(PORT, '0.0.0.0', () => {
       console.log(`[api-gateway] Running on http://localhost:${PORT}`);
     });
   } catch (err) {

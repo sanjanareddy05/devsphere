@@ -3,6 +3,7 @@ import { optionalEnv } from './config';
 
 const pool = new Pool({
   connectionString: optionalEnv('DATABASE_URL', 'postgresql://devsphere:devsphere@localhost:5432/devsphere'),
+  ssl: process.env.DATABASE_SSL === 'true',
 });
 
 export async function canAccessChannel(userId: string, channelId: string) {

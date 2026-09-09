@@ -11,6 +11,7 @@ import { metricsHandler, metricsMiddleware } from './metrics';
 import { optionalEnv, requireEnv } from './config';
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const PORT = parseInt(process.env.PORT || '3002', 10);
 const FRONTEND_URL = optionalEnv('FRONTEND_URL', 'http://localhost:5173');
@@ -49,7 +50,7 @@ async function start() {
     await connectMongo();
     registerSocketHandlers(io);
 
-    server.listen(PORT, () => {
+    server.listen(PORT, '0.0.0.0', () => {
       console.log(`[chat-service] Running on http://localhost:${PORT}`);
       console.log(`[chat-service] WebSocket ready`);
     });

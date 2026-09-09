@@ -1,5 +1,4 @@
-import axios from 'axios';
-import api from './client';
+import { authApiClient } from './client';
 
 export interface User {
   id: string;
@@ -16,17 +15,17 @@ export interface AuthResponse {
 
 export const authApi = {
   register: (data: { email: string; password: string; name: string }) =>
-    api.post<AuthResponse>('/auth/register', data).then((r) => r.data),
+    authApiClient.post<AuthResponse>('/register', data).then((r) => r.data),
 
   login: (data: { email: string; password: string }) =>
-    api.post<AuthResponse>('/auth/login', data).then((r) => r.data),
+    authApiClient.post<AuthResponse>('/login', data).then((r) => r.data),
 
-  logout: () => api.post('/auth/logout').then((r) => r.data),
+  logout: () => authApiClient.post('/logout').then((r) => r.data),
 
-  me: () => api.get<{ user: User }>('/auth/me').then((r) => r.data.user),
+  me: () => authApiClient.get<{ user: User }>('/me').then((r) => r.data.user),
 
   refresh: () =>
-    axios
-      .post<{ accessToken: string }>('/auth/refresh', {}, { withCredentials: true })
+    authApiClient
+      .post<{ accessToken: string }>('/refresh')
       .then((r) => r.data.accessToken),
 };

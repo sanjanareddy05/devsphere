@@ -1,0 +1,80 @@
+services:
+  - type: web
+    name: devsphere-auth
+    runtime: docker
+    plan: free
+    rootDir: services/auth-service
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false
+      - key: COOKIE_SAME_SITE
+        value: strict
+
+  - type: web
+    name: devsphere-api-gateway
+    runtime: docker
+    plan: free
+    rootDir: services/api-gateway
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: AUTH_SERVICE_URL
+        sync: false
+
+  - type: web
+    name: devsphere-chat
+    runtime: docker
+    plan: free
+    rootDir: services/chat-service
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+
+  - type: web
+    name: devsphere-frontend
+    runtime: docker
+    plan: free
+    rootDir: frontend
+    healthCheckPath: /health
+    envVars:
+      - key: AUTH_SERVICE_URL
+        sync: false
+      - key: API_GATEWAY_URL
+        sync: false
+      - key: CHAT_SERVICE_URL
+        sync: false
