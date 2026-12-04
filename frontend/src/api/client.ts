@@ -1,4 +1,10 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+
+import axios, {
+  AxiosError,
+  InternalAxiosRequestConfig,
+  AxiosInstance,
+} from 'axios';
+
 import { useAuthStore } from '@/store/authStore';
 import { apiBaseUrl, authBaseUrl, chatBaseUrl } from '@/config';
 
@@ -10,16 +16,8 @@ const api = createClient(apiBaseUrl);
 const authApiClient = createClient(authBaseUrl);
 const chatApiClient = createClient(chatBaseUrl);
 
-// Attach access token to every request
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = useAuthStore.getState().accessToken;
-  if (token && config.headers) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-// Attach access token to chat requests
-chatApiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+// Attach access token to authenticated requests
+function attachToken(config: InternalAxiosRequestConfig) {
   const token = useAuthStore.getState().accessToken;
 
   if (token && config.headers) {
@@ -27,58 +25,75 @@ chatApiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   }
 
   return config;
-});
-
-// On 401, attempt token refresh, then retry once
-let isRefreshing = false;
-let pendingQueue: Array<{ resolve: (v: string) => void; reject: (e: unknown) => void }> = [];
-
-function processQueue(error: unknown, token: string | null = null) {
-  pendingQueue.forEach((p) => (error ? p.reject(error) : p.resolve(token!)));
-  pendingQueue = [];
 }
 
-api.interceptors.response.use(
-  (res) => res,
-  async (error: AxiosError) => {
-    const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+api.interceptors.request.use(attachToken);
+chatApiClient.interceptors.request.use(attachToken);
 
-    if (error.response?.status === 401 && !original._retry) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          pendingQueue.push({ resolve, reject });
-        }).then((token) => {
-          original.headers.Authorization = `Bearer ${token}`;
-          return api(original);
-        });
-      }
+// Shared token refresh to avoid concurrent refresh requests
+let refreshPromise: Promise<string> | null = null;
 
-      original._retry = true;
-      isRefreshing = true;
-
-      try {
-        const { data } = await axios.post<{ accessToken: string }>(
-          `${authBaseUrl}/refresh`,
-          {},
-          { withCredentials: true }
-        );
+function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post<{ accessToken: string }>(
+        `${authBaseUrl}/refresh`,
+        {},
+        { withCredentials: true }
+      )
+      .then(({ data }) => {
         useAuthStore.getState().setAccessToken(data.accessToken);
-        processQueue(null, data.accessToken);
-        original.headers.Authorization = `Bearer ${data.accessToken}`;
-        return api(original);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
+        return data.accessToken;
+      })
+      .catch((error) => {
         useAuthStore.getState().logout();
         window.location.href = '/login';
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
-    }
-
-    return Promise.reject(error);
+        throw error;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
-);
+
+  return refreshPromise;
+}
+
+// Automatically refresh expired tokens
+function attachRefreshInterceptor(client: AxiosInstance) {
+  client.interceptors.response.use(
+    (res) => res,
+    async (error: AxiosError) => {
+      const original = error.config as
+        | (InternalAxiosRequestConfig & { _retry?: boolean })
+        | undefined;
+
+      if (
+        error.response?.status === 401 &&
+        original &&
+        !original._retry
+      ) {
+        original._retry = true;
+
+        const currentToken = useAuthStore.getState().accessToken;
+
+        const token =
+          currentToken &&
+          original.headers.Authorization !== `Bearer ${currentToken}`
+            ? currentToken
+            : await refreshAccessToken();
+
+        original.headers.Authorization = `Bearer ${token}`;
+
+        return client(original);
+      }
+
+      return Promise.reject(error);
+    }
+  );
+}
+
+attachRefreshInterceptor(api);
+attachRefreshInterceptor(chatApiClient);
 
 export default api;
 export { authApiClient, chatApiClient };
