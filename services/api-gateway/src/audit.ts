@@ -19,12 +19,22 @@ export async function logAuditEvent(event: AuditEvent) {
   // Try to forward to auth-service audit endpoint if configured
   const authUrl = process.env.AUTH_SERVICE_URL || process.env.AUTH_URL || 'http://localhost:3001';
   try {
-    if (typeof fetch !== 'undefined') {
-      await fetch(`${authUrl}/audit`, {
+    const serviceToken = process.env.AUDIT_SERVICE_TOKEN;
+    if (typeof fetch !== 'undefined' && serviceToken) {
+      const { userId, ...auditData } = event;
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        'x-audit-service-token': serviceToken,
+      };
+      if (userId) headers['x-audit-actor-id'] = userId;
+      const response = await fetch(`${authUrl}/audit`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(event),
-      } as any);
+        headers,
+        body: JSON.stringify(auditData),
+      });
+      if (!response.ok) throw new Error(`Audit service returned ${response.status}`);
+    } else {
+      console.warn('[audit] forwarding skipped: AUDIT_SERVICE_TOKEN is not configured');
     }
   } catch (err) {
     // best-effort

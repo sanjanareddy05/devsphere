@@ -8,11 +8,13 @@ import { RedisStore } from 'rate-limit-redis';
 import { rateLimit } from 'express-rate-limit';
 import type { RequestHandler } from 'express';
 import { workspaceRouter } from './routes/workspaces';
+import { internalRouter } from './routes/internal';
 import { requestLoggerMiddleware } from './logger';
 import { requestLogger } from './middleware/requestLogger';
 import { notFoundHandler, errorHandler } from './middleware/errorHandling';
 import { metricsHandler, metricsMiddleware } from './metrics';
 import { optionalEnv, requireEnv } from './config';
+import { initializeOutbox, startOutboxDispatcher } from './outbox';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -29,6 +31,7 @@ const pool = new Pool({ connectionString: DATABASE_URL, ssl: process.env.DATABAS
 // not silently fall back to per-process memory limits in production.
 const redisClient = createClient({ url: REDIS_URL });
 redisClient.on('error', (err) => console.error('[redis] connection error:', err.message));
+const CHANNEL_REVOCATION_TOPIC = 'devsphere.channel-revocations';
 
 let rateLimiter: RequestHandler = (_req, _res, next) => next();
 
@@ -60,12 +63,21 @@ app.get('/health', async (_req, res) => {
   } catch {
     checks.redis = 'unavailable';
   }
-  res.json({ status: 'ok', service: 'api-gateway', checks, ts: new Date().toISOString() });
+  const healthy = checks.postgres === 'ok' && checks.redis === 'ok';
+  res.status(healthy ? 200 : 503).json({
+    status: healthy ? 'ok' : 'degraded',
+    service: 'api-gateway',
+    checks,
+    ts: new Date().toISOString(),
+  });
 });
 app.get('/metrics', metricsHandler);
 
 // Routes
-app.use('/workspaces', workspaceRouter(pool));
+app.use('/workspaces', workspaceRouter(pool, async (event) => {
+  await redisClient.publish(CHANNEL_REVOCATION_TOPIC, JSON.stringify(event));
+}));
+app.use('/internal', internalRouter(pool));
 
 // 404
 app.use(notFoundHandler);
@@ -77,6 +89,8 @@ async function start() {
   try {
     await pool.query('SELECT 1');
     console.log('[api-gateway] PostgreSQL connected ✓');
+    await initializeOutbox(pool);
+    console.log('[api-gateway] Transactional outbox initialized ✓');
 
     await redisClient.connect();
     console.log('[api-gateway] Redis connected ✓');
@@ -94,6 +108,7 @@ async function start() {
       store: redisStore,
     });
 
+    startOutboxDispatcher(pool);
     app.listen(PORT, '0.0.0.0', () => {
       console.log(`[api-gateway] Running on http://localhost:${PORT}`);
     });

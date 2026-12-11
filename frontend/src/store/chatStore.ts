@@ -50,7 +50,12 @@ export const useChatStore = create<ChatState>((set) => ({
     set((s) => ({
       messagesByChannel: {
         ...s.messagesByChannel,
-        [channelId]: [...(s.messagesByChannel[channelId] ?? []), msg],
+        [channelId]: (s.messagesByChannel[channelId] ?? []).some(
+          (existing) => existing._id === msg._id
+            || (msg.clientMessageId && existing.clientMessageId === msg.clientMessageId)
+        )
+          ? s.messagesByChannel[channelId]
+          : [...(s.messagesByChannel[channelId] ?? []), msg],
       },
     })),
 

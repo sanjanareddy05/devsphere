@@ -7,6 +7,11 @@ import axios, {
 
 import { useAuthStore } from '@/store/authStore';
 import { apiBaseUrl, authBaseUrl, chatBaseUrl } from '@/config';
+import {
+  getAuthEpoch,
+  getFreshAccessToken,
+  withRefreshLock,
+} from '@/authCoordination';
 
 function createClient(baseURL: string) {
   return axios.create({ baseURL, withCredentials: true });
@@ -28,26 +33,37 @@ function attachToken(config: InternalAxiosRequestConfig) {
 }
 
 api.interceptors.request.use(attachToken);
+authApiClient.interceptors.request.use(attachToken);
 chatApiClient.interceptors.request.use(attachToken);
 
 // Shared token refresh to avoid concurrent refresh requests
 let refreshPromise: Promise<string> | null = null;
 
-function refreshAccessToken(): Promise<string> {
+export function refreshAccessToken(redirectOnFailure = true): Promise<string> {
   if (!refreshPromise) {
-    refreshPromise = axios
-      .post<{ accessToken: string }>(
+    const refreshEpoch = getAuthEpoch();
+    refreshPromise = withRefreshLock(async () => {
+      if (refreshEpoch !== getAuthEpoch()) {
+        throw new Error('Authentication ended while waiting to refresh');
+      }
+      const coordinatedToken = getFreshAccessToken();
+      if (coordinatedToken) return coordinatedToken;
+      const { data } = await axios.post<{ accessToken: string }>(
         `${authBaseUrl}/refresh`,
         {},
         { withCredentials: true }
-      )
-      .then(({ data }) => {
-        useAuthStore.getState().setAccessToken(data.accessToken);
-        return data.accessToken;
-      })
+      );
+      return data.accessToken;
+    }).then((token) => {
+      if (refreshEpoch !== getAuthEpoch()) {
+        throw new Error('Authentication ended while refreshing');
+      }
+      useAuthStore.getState().setAccessToken(token);
+      return token;
+    })
       .catch((error) => {
-        useAuthStore.getState().logout();
-        window.location.href = '/login';
+        useAuthStore.getState().logout(false);
+        if (redirectOnFailure) window.location.href = '/login';
         throw error;
       })
       .finally(() => {
@@ -59,18 +75,21 @@ function refreshAccessToken(): Promise<string> {
 }
 
 // Automatically refresh expired tokens
-function attachRefreshInterceptor(client: AxiosInstance) {
+function attachRefreshInterceptor(client: AxiosInstance, excludeAuthEndpoints = false) {
   client.interceptors.response.use(
     (res) => res,
     async (error: AxiosError) => {
       const original = error.config as
         | (InternalAxiosRequestConfig & { _retry?: boolean })
         | undefined;
+      const isAuthEndpoint = excludeAuthEndpoints
+        && Boolean(original?.url && /^\/(register|login|refresh|logout)(\?|$)/.test(original.url));
 
       if (
         error.response?.status === 401 &&
         original &&
-        !original._retry
+        !original._retry &&
+        !isAuthEndpoint
       ) {
         original._retry = true;
 
@@ -93,6 +112,7 @@ function attachRefreshInterceptor(client: AxiosInstance) {
 }
 
 attachRefreshInterceptor(api);
+attachRefreshInterceptor(authApiClient, true);
 attachRefreshInterceptor(chatApiClient);
 
 export default api;

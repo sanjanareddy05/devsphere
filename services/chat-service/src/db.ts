@@ -8,6 +8,7 @@ export interface Message {
   senderId: string;
   senderName: string;
   senderAvatar?: string;
+  clientMessageId?: string;
   content: string;
   createdAt: Date;
   editedAt?: Date;
@@ -26,6 +27,11 @@ export async function connectMongo(): Promise<Db> {
   // Create indexes for efficient queries
   const messages = db.collection<Message>('messages');
   await messages.createIndex({ channelId: 1, createdAt: -1 });
+  await messages.createIndex({ channelId: 1, createdAt: -1, _id: -1 });
+  await messages.createIndex(
+    { senderId: 1, clientMessageId: 1 },
+    { unique: true, partialFilterExpression: { clientMessageId: { $type: 'string' } } }
+  );
   await messages.createIndex({ workspaceId: 1 });
 
   console.log('[chat-service] MongoDB connected ✓');

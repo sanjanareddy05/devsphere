@@ -1,6 +1,6 @@
 # Zero-Cost Public Deployment
 
-This guide deploys a public DevSphere demo with no paid plan, domain, or SSL certificate. It deploys the frontend proxy, Auth Service, API Gateway, and Chat Service. File upload and Kafka notification services are scaffolds and are intentionally not deployed.
+This guide deploys the core DevSphere demo with no paid plan, domain, or SSL certificate: the frontend proxy, Auth Service, API Gateway, and Chat Service. File upload and notification delivery are implemented in the existing services, but are optional in this zero-cost deployment because they require S3-compatible storage, a Kafka broker, and an SMTP provider.
 
 ## Selected Free Services
 
@@ -11,6 +11,8 @@ This guide deploys a public DevSphere demo with no paid plan, domain, or SSL cer
 | PostgreSQL | Neon Free | Managed Postgres for intermittent demos. |
 | MongoDB | MongoDB Atlas Free | Managed 512 MB MongoDB cluster. |
 | Redis | Upstash Redis Free | Redis-compatible TLS endpoint for rate limiting. |
+| Object storage (optional) | Any S3-compatible provider | Required only when enabling the existing File Service. |
+| Kafka and SMTP (optional) | External providers | Required only when enabling notification delivery. |
 
 The Render frontend uses nginx to proxy `/auth`, `/api`, `/channels`, and `/socket.io` to separate services. The browser therefore has one HTTPS origin, which preserves the httpOnly refresh cookie with `SameSite=Strict`.
 
@@ -46,9 +48,9 @@ The migration is idempotent and now uses the supplied `DATABASE_URL`; it no long
 ## Deploy on Render
 
 1. In Render, choose **New > Blueprint**, connect this repository, and use `render.yaml`.
-2. Deploy `devsphere-auth`. Set `DATABASE_URL`, `DATABASE_SSL=true`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET`. Copy its public URL.
-3. Deploy `devsphere-api-gateway`. Set `DATABASE_URL`, `DATABASE_SSL=true`, `REDIS_URL`, `JWT_ACCESS_SECRET`, and `AUTH_SERVICE_URL` to the Auth URL. Copy its public URL.
-4. Deploy `devsphere-chat`. Set `DATABASE_URL`, `DATABASE_SSL=true`, `MONGODB_URI`, and `JWT_ACCESS_SECRET`. Copy its public URL.
+2. Deploy `devsphere-auth`. Set `DATABASE_URL`, `DATABASE_SSL=true`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and a strong `AUDIT_SERVICE_TOKEN`. Copy its public URL.
+3. Deploy `devsphere-api-gateway`. Set `DATABASE_URL`, `DATABASE_SSL=true`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `AUTH_SERVICE_URL` to the Auth URL, `AUDIT_SERVICE_TOKEN` to the same secret used by Auth, and a strong `INTERNAL_SERVICE_TOKEN`. Leave `KAFKA_BROKERS` unset unless you have also configured a broker and notification worker. Copy its public URL.
+4. Deploy `devsphere-chat`. Set `MONGODB_URI`, `JWT_ACCESS_SECRET`, `REDIS_URL`, `API_GATEWAY_URL` to the Gateway URL, and `INTERNAL_SERVICE_TOKEN` to the same secret used by Gateway. Copy its public URL.
 5. Deploy `devsphere-frontend`. Set `AUTH_SERVICE_URL`, `API_GATEWAY_URL`, and `CHAT_SERVICE_URL` to the three public Render URLs, without trailing slashes. Copy the frontend URL.
 6. Set Auth, Gateway, and Chat `FRONTEND_URL` to the exact frontend `https://...onrender.com` URL. Set Gateway `APP_URL` to that same URL. Redeploy those services.
 
@@ -60,19 +62,24 @@ Never put secrets in `VITE_*` variables.
 
 | Service | Variables |
 | --- | --- |
-| Auth | `PORT`, `NODE_ENV`, `DATABASE_URL`, `DATABASE_SSL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `COOKIE_SAME_SITE` |
-| Gateway | `PORT`, `NODE_ENV`, `DATABASE_URL`, `DATABASE_SSL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `FRONTEND_URL`, `APP_URL`, `AUTH_SERVICE_URL` |
-| Chat | `PORT`, `NODE_ENV`, `DATABASE_URL`, `DATABASE_SSL`, `MONGODB_URI`, `JWT_ACCESS_SECRET`, `FRONTEND_URL` |
+| Auth | `PORT`, `NODE_ENV`, `DATABASE_URL`, `DATABASE_SSL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `AUDIT_SERVICE_TOKEN`, `FRONTEND_URL`, `COOKIE_SAME_SITE` |
+| Gateway | `PORT`, `NODE_ENV`, `DATABASE_URL`, `DATABASE_SSL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `AUDIT_SERVICE_TOKEN`, `INTERNAL_SERVICE_TOKEN`, `FRONTEND_URL`, `APP_URL`, `AUTH_SERVICE_URL` |
+| Chat | `PORT`, `NODE_ENV`, `MONGODB_URI`, `JWT_ACCESS_SECRET`, `REDIS_URL`, `API_GATEWAY_URL`, `INTERNAL_SERVICE_TOKEN`, `FRONTEND_URL` |
 | Frontend proxy | `PORT`, `AUTH_SERVICE_URL`, `API_GATEWAY_URL`, `CHAT_SERVICE_URL` |
 | Optional direct frontend mode | `VITE_AUTH_BASE_URL`, `VITE_API_BASE_URL`, `VITE_CHAT_BASE_URL`, `VITE_SOCKET_BASE_URL` |
 
 For this proxy architecture, leave Vite URL variables unset and use `COOKIE_SAME_SITE=strict`. Set `COOKIE_SAME_SITE=none` only for an intentionally cross-site frontend, where browser third-party-cookie rules can disrupt refresh.
+Set the same strong `AUDIT_SERVICE_TOKEN` on Auth and Gateway; audit ingestion rejects requests unless this internal-service credential is configured and valid.
+For optional File Service deployment, set `DATABASE_URL`, `DATABASE_SSL`, `JWT_ACCESS_SECRET`, `API_GATEWAY_URL`, and the same `INTERNAL_SERVICE_TOKEN` used by Gateway. Configure `S3_BUCKET`, `S3_REGION`, and, for S3-compatible providers, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_FORCE_PATH_STYLE`.
+For optional notifications, set `KAFKA_BROKERS` and `NOTIFICATION_TOPIC` on Gateway and the notification worker, then configure the worker's `DATABASE_URL`, `DATABASE_SSL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `NOTIFICATION_DLQ_TOPIC`. The Gateway initializes its PostgreSQL outbox and dispatches committed invite events with retry/backoff; expired invite events are scrubbed, and published/expired rows are purged after 30 days. The existing worker persists delivery status, deduplicates Kafka events by event ID, recovers stale claims, retries failures, and publishes exhausted or invalid events to the dead-letter topic. SMTP delivery is at-least-once if the provider accepts a message but the worker cannot persist the success; the stable message ID helps identify duplicates but cannot guarantee provider-side deduplication.
 
 ## CORS, Cookies, and Socket.IO
 
 Backends accept only the exact `FRONTEND_URL` with credentials, never `*`. The refresh cookie is httpOnly, Secure in production, hashed in PostgreSQL, and rotated at `/auth/refresh`.
 
-Socket.IO uses `wss://<frontend>/socket.io`. nginx forwards the upgrade headers to Chat. The client defaults to its current origin and retains reconnection for cold starts, deploys, and platform maintenance.
+Socket.IO uses `wss://<frontend>/socket.io`. nginx forwards the upgrade headers to Chat. Connections are disconnected when their access token expires; the client defaults to its current origin and retains reconnection for cold starts, deploys, and platform maintenance.
+
+For multiple Chat instances, configure all instances with the same Redis URL and use a load balancer with sticky sessions while polling transport is enabled. Redis distributes Socket.IO events and presence, but does not replace session affinity for polling. The free Render blueprint intentionally runs a single Chat instance.
 
 ## Verify the Live Application
 
@@ -91,11 +98,12 @@ Push to the connected branch for automatic deploys, or select **Manual Deploy > 
 - MongoDB failures usually mean Atlas Network Access or `MONGODB_URI` is wrong.
 - Redis failures usually mean `REDIS_URL` is not the Upstash `rediss://` URI.
 - If Socket.IO fails, verify the three frontend upstream URLs have no trailing slash.
-- SMTP delivery is optional. Render Free blocks common SMTP ports, so the initial demo uses the returned invite link rather than requiring email.
+- SMTP delivery is optional. Render Free blocks common SMTP ports, so the core demo uses the returned invite link rather than requiring email.
+- Upload health checks require the configured PostgreSQL database, S3-compatible bucket, and Gateway internal authorization endpoint to be reachable.
 
 ## Security Checklist
 
 - Keep independent, long random JWT access and refresh secrets.
 - Keep database URLs and secrets out of Git, screenshots, README files, and Vite variables.
 - Use `NODE_ENV=production`, HTTPS URLs, exact CORS origins, and `COOKIE_SAME_SITE=strict`.
-- Do not enable uploads or Kafka until their missing storage and delivery integrations exist.
+- Do not enable optional uploads or Kafka delivery until their external storage, broker, and SMTP settings are configured.

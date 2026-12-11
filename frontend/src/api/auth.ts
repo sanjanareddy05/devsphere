@@ -1,4 +1,5 @@
 import { authApiClient } from './client';
+import { broadcastLogout, withRefreshLock } from '@/authCoordination';
 
 export interface User {
   id: string;
@@ -20,7 +21,10 @@ export const authApi = {
   login: (data: { email: string; password: string }) =>
     authApiClient.post<AuthResponse>('/login', data).then((r) => r.data),
 
-  logout: () => authApiClient.post('/logout').then((r) => r.data),
+  logout: () => {
+    broadcastLogout();
+    return withRefreshLock(() => authApiClient.post('/logout').then((r) => r.data));
+  },
 
   me: () => authApiClient.get<{ user: User }>('/me').then((r) => r.data.user),
 

@@ -1,9 +1,9 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { ObjectId } from 'mongodb';
 import { getMessages } from '../db';
 import { canAccessChannel } from '../authz';
 import { requireEnv } from '../config';
+import { decodeMessageCursor, encodeMessageCursor, parseMessageLimit } from '../messageCursor';
 
 const router = Router();
 const JWT_ACCESS_SECRET = requireEnv('JWT_ACCESS_SECRET');
@@ -23,13 +23,23 @@ function requireAuth(req: Request, res: Response, next: () => void): void {
 
 /**
  * GET /channels/:channelId/messages
- * Cursor-based pagination — returns messages older than `cursor` (a message _id).
+ * Cursor-based pagination — returns messages older than the (createdAt, _id) cursor.
  * Better than offset: stays consistent when new messages arrive.
  */
 router.get('/channels/:channelId/messages', requireAuth, async (req: Request, res: Response): Promise<void> => {
   const { channelId } = req.params;
-  const limit = Math.min(parseInt(req.query.limit as string) || 30, 100);
-  const cursor = req.query.cursor as string | undefined;
+  const limit = parseMessageLimit(req.query.limit);
+  if (limit === null) {
+    res.status(400).json({ error: 'Limit must be an integer between 1 and 100' });
+    return;
+  }
+
+  const cursorParam = req.query.cursor;
+  const cursor = cursorParam === undefined ? null : decodeMessageCursor(cursorParam);
+  if (cursorParam !== undefined && !cursor) {
+    res.status(400).json({ error: 'Invalid cursor' });
+    return;
+  }
 
   try {
     const allowed = await canAccessChannel((req as Request & { userId: string }).userId, channelId);
@@ -39,26 +49,26 @@ router.get('/channels/:channelId/messages', requireAuth, async (req: Request, re
     }
 
     const filter: Record<string, unknown> = { channelId };
-
     if (cursor) {
-      try {
-        filter._id = { $lt: new ObjectId(cursor) };
-      } catch {
-        res.status(400).json({ error: 'Invalid cursor' });
-        return;
-      }
+      filter.$or = [
+        { createdAt: { $lt: cursor.createdAt } },
+        { createdAt: cursor.createdAt, _id: { $lt: cursor.id } },
+      ];
     }
 
     const messages = await getMessages()
       .find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .limit(limit)
       .toArray();
 
     // Return in chronological order (oldest first)
     messages.reverse();
 
-    const nextCursor = messages.length === limit ? messages[0]._id?.toString() : null;
+    const oldestMessage = messages[0];
+    const nextCursor = messages.length === limit && oldestMessage._id
+      ? encodeMessageCursor(oldestMessage.createdAt, oldestMessage._id)
+      : null;
 
     res.json({ messages, nextCursor, hasMore: messages.length === limit });
   } catch (err) {

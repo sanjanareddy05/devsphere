@@ -16,7 +16,7 @@
     "dev:all": "node scripts/dev-all.js",
     "install:all": "npm i && cd services/auth-service && npm i && cd ../api-gateway && npm i && cd ../chat-service && npm i && cd ../notification-service && npm i && cd ../file-service && npm i && cd ../../frontend && npm i",
     "build:all": "cd services/auth-service && npm run build && cd ../api-gateway && npm run build && cd ../chat-service && npm run build && cd ../notification-service && npm run build && cd ../file-service && npm run build && cd ../../frontend && npm run build",
-    "test:all": "cd services/auth-service && npm test && cd ../api-gateway && npm test && cd ../chat-service && npm test",
+    "test:all": "cd services/auth-service && npm test && cd ../api-gateway && npm test && cd ../chat-service && npm test && cd ../notification-service && npm test && cd ../file-service && npm test",
     "seed:demo": "cd services/auth-service && node scripts/seed-demo-data.js",
     "load:test": "cd services/auth-service && node scripts/load-test.js"
   }

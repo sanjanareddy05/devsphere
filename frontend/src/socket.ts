@@ -1,8 +1,14 @@
 
 import { io, Socket } from 'socket.io-client';
 import { socketBaseUrl } from '@/config';
+import { refreshAccessToken } from '@/api/client';
+import { subscribeToAuthMessages } from '@/authCoordination';
 
 let socket: Socket | null = null;
+
+subscribeToAuthMessages((message) => {
+  if (message.type === 'logout') disconnectSocket();
+});
 
 export function getSocket(token: string): Socket {
   if (socket) {
@@ -26,6 +32,8 @@ export function getSocket(token: string): Socket {
       reconnection: true,
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
+      retries: 3,
+      ackTimeout: 10000,
       transports: ['polling', 'websocket'],
     }
   );
@@ -36,6 +44,15 @@ export function getSocket(token: string): Socket {
 
   socket.on('disconnect', (reason) => {
     console.log('[socket] disconnected:', reason);
+    if (reason === 'io server disconnect' && socket) {
+      void refreshAccessToken().then((freshToken) => {
+        if (!socket) return;
+        socket.auth = { token: freshToken };
+        socket.connect();
+      }).catch((error) => {
+        console.error('[socket] failed to refresh after disconnect:', error);
+      });
+    }
   });
 
   socket.on('connect_error', (err) => {

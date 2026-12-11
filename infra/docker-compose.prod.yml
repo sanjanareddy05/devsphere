@@ -43,6 +43,7 @@ services:
       PORT: 3001
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      AUDIT_SERVICE_TOKEN: ${AUDIT_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
       FRONTEND_URL: ${FRONTEND_URL}
     depends_on:
@@ -75,8 +76,13 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-}
+      NOTIFICATION_TOPIC: ${NOTIFICATION_TOPIC:-devsphere.notifications}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       FRONTEND_URL: ${FRONTEND_URL}
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL}
       APP_URL: ${APP_URL}
+      AUDIT_SERVICE_TOKEN: ${AUDIT_SERVICE_TOKEN}
     depends_on:
       postgres:
         condition: service_healthy
@@ -99,12 +105,16 @@ services:
       PORT: 3002
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       MONGODB_URI: ${MONGODB_URI}
-      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      API_GATEWAY_URL: ${API_GATEWAY_URL}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       FRONTEND_URL: ${FRONTEND_URL}
     depends_on:
       mongo:
         condition: service_healthy
-      postgres:
+      redis:
+        condition: service_healthy
+      api-gateway:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3002/health >/dev/null 2>&1 || exit 1"]
@@ -121,6 +131,22 @@ services:
       NODE_ENV: production
       PORT: 3003
       FRONTEND_URL: ${FRONTEND_URL}
+      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_SSL: ${DATABASE_SSL:-true}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      API_GATEWAY_URL: ${API_GATEWAY_URL}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api-gateway:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3003/health >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -148,8 +174,20 @@ services:
       NODE_ENV: production
       KAFKA_BROKERS: kafka:9092
       NOTIFICATION_TOPIC: devsphere.notifications
+      NOTIFICATION_DLQ_TOPIC: devsphere.notifications.dead-letter
+      DATABASE_URL: ${DATABASE_URL}
+      DATABASE_SSL: ${DATABASE_SSL:-true}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM}
     depends_on:
-      - kafka
+      kafka:
+        condition: service_started
+      postgres:
+        condition: service_healthy
 
   prometheus:
     image: prom/prometheus:v2.54.1

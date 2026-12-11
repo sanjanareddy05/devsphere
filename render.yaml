@@ -16,6 +16,8 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
+      - key: AUDIT_SERVICE_TOKEN
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: COOKIE_SAME_SITE
@@ -38,12 +40,20 @@ services:
         sync: false
       - key: JWT_ACCESS_SECRET
         sync: false
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: APP_URL
         sync: false
       - key: AUTH_SERVICE_URL
         sync: false
+      - key: AUDIT_SERVICE_TOKEN
+        sync: false
+      - key: KAFKA_BROKERS
+        sync: false
+      - key: NOTIFICATION_TOPIC
+        value: devsphere.notifications
 
   - type: web
     name: devsphere-chat
@@ -54,13 +64,15 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATABASE_URL
-        sync: false
-      - key: DATABASE_SSL
-        value: "true"
       - key: MONGODB_URI
         sync: false
       - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: API_GATEWAY_URL
+        sync: false
+      - key: INTERNAL_SERVICE_TOKEN
         sync: false
       - key: FRONTEND_URL
         sync: false

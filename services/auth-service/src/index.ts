@@ -21,7 +21,7 @@ app.use(cors({
 }));
 app.use(requestLogger);
 app.use(metricsMiddleware);
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
 // Health check

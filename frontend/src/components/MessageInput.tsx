@@ -14,8 +14,11 @@ const COMMON_EMOJIS = ['👍', '❤️', '🎉', '🚀', '🔥', '👀', '✅', 
 export default function MessageInput({ channelId, workspaceId, channelName }: Props) {
   const [value, setValue] = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
+  const [sending, setSending] = useState(false);
   const isTypingRef = useRef(false);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendingRef = useRef(false);
+  const pendingMessageRef = useRef<{ content: string; id: string } | null>(null);
   const user = useAuthStore((s) => s.user);
 
   const emitTyping = useCallback(() => {
@@ -43,14 +46,35 @@ export default function MessageInput({ channelId, workspaceId, channelName }: Pr
 
   const sendMessage = useCallback(() => {
     const content = value.trim();
-    if (!content || !user) return;
+    if (!content || !user || sendingRef.current) return;
     const socket = getActiveSocket();
     if (!socket) return;
-
-    socket.emit('send_message', { channelId, workspaceId, content });
-    setValue('');
-    stopTyping();
+    if (!pendingMessageRef.current || pendingMessageRef.current.content !== content) {
+      pendingMessageRef.current = { content, id: crypto.randomUUID() };
+    }
+    const pendingMessage = pendingMessageRef.current;
+    sendingRef.current = true;
+    setSending(true);
     setShowEmoji(false);
+
+    socket.emit('send_message', {
+      channelId,
+      workspaceId,
+      content,
+      clientMessageId: pendingMessage.id,
+    }, (result?: { ok: boolean; error?: string }) => {
+      sendingRef.current = false;
+      setSending(false);
+      if (result?.ok) {
+        if (pendingMessageRef.current?.id === pendingMessage.id) {
+          pendingMessageRef.current = null;
+        }
+        setValue((current) => current === content ? '' : current);
+        return;
+      }
+      console.error('[MessageInput] message rejected:', result?.error || 'No acknowledgement received');
+    });
+    stopTyping();
   }, [value, channelId, workspaceId, user, stopTyping]);
 
   const handleKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -72,6 +96,7 @@ export default function MessageInput({ channelId, workspaceId, channelName }: Pr
         {/* Emoji picker */}
         <div className="relative self-end mb-0.5">
           <button
+            disabled={sending}
             onClick={() => setShowEmoji((s) => !s)}
             className="text-slate-500 hover:text-slate-300 transition-colors p-0.5"
             title="Emoji"
@@ -96,6 +121,7 @@ export default function MessageInput({ channelId, workspaceId, channelName }: Pr
         {/* Text area */}
         <textarea
           className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 resize-none outline-none max-h-32 leading-relaxed py-0.5"
+          disabled={sending}
           placeholder={`Message #${channelName}`}
           value={value}
           onChange={(e) => handleChange(e.target.value)}
@@ -112,7 +138,7 @@ export default function MessageInput({ channelId, workspaceId, channelName }: Pr
         {/* Send button */}
         <button
           onClick={sendMessage}
-          disabled={!value.trim()}
+          disabled={!value.trim() || sending}
           className={`self-end mb-0.5 p-1.5 rounded-lg transition-all ${
             value.trim()
               ? 'text-brand hover:bg-brand/10'

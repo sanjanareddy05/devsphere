@@ -5,7 +5,7 @@ const requests = new Map<string, number>();
 
 export function metricsMiddleware(req: Request, res: Response, next: NextFunction) {
   res.on('finish', () => {
-    const route = req.route?.path || req.path;
+    const route = req.route?.path || 'unmatched';
     const key = `${req.method}|${route}|${res.statusCode}`;
     requests.set(key, (requests.get(key) || 0) + 1);
   });

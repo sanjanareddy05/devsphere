@@ -60,17 +60,23 @@ export default function WorkspacePage() {
     };
   }, [accessToken]);
 
-  // Join/leave channel rooms
+  // Join/leave channel rooms, including after an expired-token reconnect.
   useEffect(() => {
-    if (!activeChannel) return;
+    if (!activeChannel || !accessToken) return;
     const socket = getSocket(accessToken!);
-
-    if (joinedChannelRef.current && joinedChannelRef.current !== activeChannel.id) {
-      socket.emit('leave_channel', { channelId: joinedChannelRef.current });
-    }
-    socket.emit('join_channel', { channelId: activeChannel.id });
-    joinedChannelRef.current = activeChannel.id;
-  }, [activeChannel?.id]);
+    const joinActiveChannel = () => {
+      if (joinedChannelRef.current && joinedChannelRef.current !== activeChannel.id) {
+        socket.emit('leave_channel', { channelId: joinedChannelRef.current });
+      }
+      socket.emit('join_channel', { channelId: activeChannel.id });
+      joinedChannelRef.current = activeChannel.id;
+    };
+    socket.on('connect', joinActiveChannel);
+    if (socket.connected) joinActiveChannel();
+    return () => {
+      socket.off('connect', joinActiveChannel);
+    };
+  }, [accessToken, activeChannel?.id]);
 
   useEffect(() => {
     if (!accessToken) return;

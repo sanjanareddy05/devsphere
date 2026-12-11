@@ -45,6 +45,16 @@ CREATE TABLE IF NOT EXISTS channels (
 CREATE INDEX IF NOT EXISTS idx_channels_workspace ON channels(workspace_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_workspace_name ON channels(workspace_id, name);
 
+-- Private channel membership (separate from workspace membership)
+CREATE TABLE IF NOT EXISTS channel_memberships (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  channel_id UUID NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at  TIMESTAMPTZ DEFAULT now(),
+  UNIQUE(channel_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_memberships_user ON channel_memberships(user_id);
+
 -- Refresh tokens (for rotation)
 CREATE TABLE IF NOT EXISTS refresh_tokens (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),

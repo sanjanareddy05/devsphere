@@ -7,6 +7,7 @@ export interface Message {
   senderId: string;
   senderName: string;
   senderAvatar?: string;
+  clientMessageId?: string;
   content: string;
   createdAt: string;
   editedAt?: string;

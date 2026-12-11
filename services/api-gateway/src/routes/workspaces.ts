@@ -2,49 +2,21 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { Pool } from 'pg';
 import { z } from 'zod';
-import { createTransport, type Transporter } from 'nodemailer';
 import { requireAuth } from '../middleware/requireAuth';
 import { logAuditEvent } from '../audit';
 import { getWorkspaceRole, requireWorkspaceRole } from '../rbac';
+import { EmailNotification, escapeHtml } from '../notifications';
 
-let transporter: Transporter | null = null;
-
-function getTransporter() {
-  if (transporter) return transporter;
-
-  const host = process.env.SMTP_HOST;
-  if (!host) return null;
-
-  transporter = createTransport({
-    host,
-    port: Number(process.env.SMTP_PORT || 587),
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: process.env.SMTP_USER && process.env.SMTP_PASS
-      ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-      : undefined,
-  });
-
-  return transporter;
+export interface ChannelRevocationEvent {
+  type: 'channel_member_removed';
+  channelId: string;
+  userId: string;
 }
 
-async function sendInviteEmail(email: string, workspaceName: string, acceptUrl: string) {
-  const mailer = getTransporter();
-  if (!mailer || !process.env.SMTP_FROM) {
-    return false;
-  }
-
-  await mailer.sendMail({
-    from: process.env.SMTP_FROM,
-    to: email,
-    subject: `You’ve been invited to ${workspaceName}`,
-    text: `You’ve been invited to join ${workspaceName}. Accept your invite here: ${acceptUrl}`,
-    html: `<p>You’ve been invited to join <strong>${workspaceName}</strong>.</p><p><a href="${acceptUrl}">Accept invite</a></p>`,
-  });
-
-  return true;
-}
-
-export function workspaceRouter(pool: Pool) {
+export function workspaceRouter(
+  pool: Pool,
+  publishChannelRevocation: (event: ChannelRevocationEvent) => Promise<void>
+) {
   const router = Router();
 
   // All workspace routes require auth
@@ -67,6 +39,10 @@ export function workspaceRouter(pool: Pool) {
 
   const acceptInviteSchema = z.object({
     token: z.string().min(10),
+  });
+
+  const addChannelMemberSchema = z.object({
+    userId: z.string().uuid(),
   });
 
   // POST /workspaces — create a new workspace
@@ -202,30 +178,51 @@ export function workspaceRouter(pool: Pool) {
 
       const token = crypto.randomBytes(24).toString('hex');
       const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 2).toISOString();
-
-      await pool.query(
-        `INSERT INTO invite_tokens (workspace_id, inviter_id, invitee_email, token, role, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [workspace.id, req.userId, parsed.data.email, token, parsed.data.role, expiresAt]
-      );
-
       const acceptUrl = `${process.env.APP_URL || 'http://localhost:5173'}/accept-invite?token=${token}`;
-      const emailSent = await sendInviteEmail(parsed.data.email, workspace.name, acceptUrl);
+      const event: EmailNotification = {
+        eventId: crypto.randomUUID(),
+        type: 'email',
+        recipient: parsed.data.email,
+        subject: `You have been invited to ${workspace.name}`,
+        text: `You have been invited to join ${workspace.name}. Accept your invite here: ${acceptUrl}`,
+        html: `<p>You have been invited to join <strong>${escapeHtml(workspace.name)}</strong>.</p><p><a href="${escapeHtml(acceptUrl)}">Accept invite</a></p>`,
+        workspaceId: workspace.id,
+      };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `INSERT INTO invite_tokens (workspace_id, inviter_id, invitee_email, token, role, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [workspace.id, req.userId, parsed.data.email, token, parsed.data.role, expiresAt]
+        );
+        await client.query(
+          `INSERT INTO api_gateway.outbox_events (id, event_type, payload, expires_at)
+           VALUES ($1, 'email', $2::jsonb, $3)`,
+          [event.eventId, JSON.stringify(event), expiresAt]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
       logAuditEvent({
         action: 'workspace_invite_created',
         userId: req.userId,
         workspaceId: workspace.id,
         target: parsed.data.email,
-        metadata: { role: parsed.data.role, emailSent },
+        metadata: { role: parsed.data.role, emailQueued: true },
       });
 
       res.status(200).json({
-        message: 'Invite sent',
+        message: 'Invite created',
         token,
         acceptUrl,
         workspaceName: workspace.name,
         email: parsed.data.email,
-        emailSent,
+        emailQueued: true,
       });
     } catch (err) {
       console.error('[workspace:invite]', err);
@@ -241,50 +238,60 @@ export function workspaceRouter(pool: Pool) {
       return;
     }
 
+    let client: import('pg').PoolClient | undefined;
     try {
-      const { rows: [invite] } = await pool.query(
+      client = await pool.connect();
+      await client.query('BEGIN');
+      const { rows: [invite] } = await client.query(
         `SELECT id, workspace_id, invitee_email, role, used_at, expires_at
          FROM invite_tokens
-         WHERE token = $1`,
+         WHERE token = $1
+         FOR UPDATE`,
         [parsed.data.token]
       );
       if (!invite) {
+        await client.query('ROLLBACK');
         res.status(404).json({ error: 'Invite token not found' });
         return;
       }
+      if (invite.invitee_email.toLowerCase() !== req.userEmail.toLowerCase()) {
+        await client.query('ROLLBACK');
+        res.status(403).json({ error: 'This invitation belongs to another user' });
+        return;
+      }
       if (invite.used_at) {
+        await client.query('ROLLBACK');
         res.status(409).json({ error: 'Invite already used' });
         return;
       }
       if (new Date(invite.expires_at) < new Date()) {
+        await client.query('ROLLBACK');
         res.status(410).json({ error: 'Invite expired' });
         return;
       }
 
-      const { rows: [user] } = await pool.query(
-        `SELECT id, email FROM users WHERE email = $1`,
-        [invite.invitee_email]
+      const { rowCount } = await client.query(
+        `UPDATE invite_tokens SET used_at = now()
+         WHERE id = $1 AND used_at IS NULL AND expires_at > now()`,
+        [invite.id]
       );
-      if (!user) {
-        res.status(404).json({ error: 'Please sign up before accepting this invite' });
+      if (rowCount !== 1) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ error: 'Invite already used or expired' });
         return;
       }
 
-      await pool.query(
+      await client.query(
         `INSERT INTO memberships (user_id, workspace_id, role)
          VALUES ($1, $2, $3)
-         ON CONFLICT (user_id, workspace_id) DO UPDATE SET role = EXCLUDED.role`,
-        [user.id, invite.workspace_id, invite.role]
+         ON CONFLICT (user_id, workspace_id) DO NOTHING`,
+        [req.userId, invite.workspace_id, invite.role]
       );
-
-      await pool.query(
-        `UPDATE invite_tokens SET used_at = now() WHERE id = $1`,
-        [invite.id]
-      );
+      await client.query('COMMIT');
 
       logAuditEvent({
         action: 'workspace_invite_accepted',
-        userId: user.id,
+        userId: req.userId,
         workspaceId: invite.workspace_id,
         target: invite.invitee_email,
         metadata: { role: invite.role },
@@ -292,8 +299,17 @@ export function workspaceRouter(pool: Pool) {
 
       res.status(200).json({ message: 'Invite accepted', workspaceId: invite.workspace_id });
     } catch (err) {
+      if (client) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('[workspace:accept-invite] rollback failed', rollbackError);
+        }
+      }
       console.error('[workspace:accept-invite]', err);
       res.status(500).json({ error: 'Internal server error' });
+    } finally {
+      client?.release();
     }
   });
 
@@ -340,12 +356,30 @@ export function workspaceRouter(pool: Pool) {
         return;
       }
 
-      const { rows: [channel] } = await pool.query(
-        `INSERT INTO channels (workspace_id, name, description, is_private)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, name, description, is_private, created_at`,
-        [req.params.id, parsed.data.name, parsed.data.description ?? null, parsed.data.is_private]
-      );
+      const client = await pool.connect();
+      let channel;
+      try {
+        await client.query('BEGIN');
+        const { rows: [createdChannel] } = await client.query(
+          `INSERT INTO channels (workspace_id, name, description, is_private)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, name, description, is_private, created_at`,
+          [req.params.id, parsed.data.name, parsed.data.description ?? null, parsed.data.is_private]
+        );
+        channel = createdChannel;
+        if (parsed.data.is_private) {
+          await client.query(
+            `INSERT INTO channel_memberships (channel_id, user_id) VALUES ($1, $2)`,
+            [channel.id, req.userId]
+          );
+        }
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
       res.status(201).json({ channel });
     } catch (err: unknown) {
       const pg = err as { code?: string };
@@ -355,6 +389,99 @@ export function workspaceRouter(pool: Pool) {
       }
       console.error('[channel:create]', err);
       res.status(500).json({ error: 'Failed to create channel' });
+    }
+  });
+
+  // POST /workspaces/:id/channels/:channelId/members — add a workspace member to a private channel
+  router.post('/:id/channels/:channelId/members', async (req: Request, res: Response): Promise<void> => {
+    const parsed = addChannelMemberSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const role = await requireWorkspaceRole(pool, req.userId, req.params.id, ['admin']);
+      if (!role) {
+        res.status(403).json({ error: 'Only workspace admins can manage private channel members' });
+        return;
+      }
+
+      const { rows: [membership] } = await pool.query(
+        `INSERT INTO channel_memberships (channel_id, user_id)
+         SELECT c.id, m.user_id
+         FROM channels c
+         JOIN memberships m ON m.workspace_id = c.workspace_id
+         WHERE c.id = $1 AND c.workspace_id = $2
+           AND c.is_private = true AND m.user_id = $3
+         ON CONFLICT (channel_id, user_id) DO UPDATE SET user_id = EXCLUDED.user_id
+         RETURNING channel_id, user_id`,
+        [req.params.channelId, req.params.id, parsed.data.userId]
+      );
+      if (!membership) {
+        res.status(404).json({ error: 'Private channel or workspace member not found' });
+        return;
+      }
+
+      res.status(200).json({ membership });
+    } catch (err) {
+      console.error('[channel:add-member]', err);
+      res.status(500).json({ error: 'Failed to add channel member' });
+    }
+  });
+
+  // DELETE /workspaces/:id/channels/:channelId/members/:userId — remove a private channel member
+  router.delete('/:id/channels/:channelId/members/:userId', async (req: Request, res: Response): Promise<void> => {
+    const parsed = addChannelMemberSchema.safeParse({ userId: req.params.userId });
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const role = await requireWorkspaceRole(pool, req.userId, req.params.id, ['admin']);
+      if (!role) {
+        res.status(403).json({ error: 'Only workspace admins can manage private channel members' });
+        return;
+      }
+
+      const { rows: [membership] } = await pool.query(
+        `DELETE FROM channel_memberships cm
+         USING channels c
+         WHERE cm.channel_id = c.id
+           AND c.id = $1 AND c.workspace_id = $2 AND c.is_private = true
+           AND cm.user_id = $3
+         RETURNING cm.channel_id, cm.user_id`,
+        [req.params.channelId, req.params.id, parsed.data.userId]
+      );
+      if (!membership) {
+        res.status(404).json({ error: 'Private channel membership not found' });
+        return;
+      }
+
+      let revocationPublished = true;
+      try {
+        await publishChannelRevocation({
+          type: 'channel_member_removed',
+          channelId: membership.channel_id,
+          userId: membership.user_id,
+        });
+      } catch (error) {
+        revocationPublished = false;
+        console.error('[channel:remove-member] revocation publish failed; reconciliation will retry', error);
+      }
+
+      logAuditEvent({
+        action: 'channel_member_removed',
+        userId: req.userId,
+        workspaceId: req.params.id,
+        target: membership.user_id,
+        metadata: { channelId: membership.channel_id, revocationPublished },
+      });
+      res.status(200).json({ membership, revocationPublished });
+    } catch (err) {
+      console.error('[channel:remove-member]', err);
+      res.status(500).json({ error: 'Failed to remove channel member' });
     }
   });
 
@@ -369,9 +496,17 @@ export function workspaceRouter(pool: Pool) {
 
       const { rows } = await pool.query(
         `SELECT id, name, description, is_private, created_at
-         FROM channels WHERE workspace_id = $1
+         FROM channels c
+         WHERE workspace_id = $1
+           AND (
+             c.is_private = false
+             OR EXISTS (
+               SELECT 1 FROM channel_memberships cm
+               WHERE cm.channel_id = c.id AND cm.user_id = $2
+             )
+           )
          ORDER BY created_at ASC`,
-        [req.params.id]
+        [req.params.id, req.userId]
       );
       res.json({ channels: rows });
     } catch (err) {

@@ -1,6 +1,10 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import { User } from '@/api/auth';
+import {
+  broadcastAccessToken,
+  broadcastLogout,
+  subscribeToAuthMessages,
+} from '@/authCoordination';
 
 interface AuthState {
   user: User | null;
@@ -8,28 +12,34 @@ interface AuthState {
   isAuthenticated: boolean;
   setAuth: (user: User, token: string) => void;
   setAccessToken: (token: string) => void;
-  logout: () => void;
+  logout: (broadcast?: boolean) => void;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
-      user: null,
-      accessToken: null,
-      isAuthenticated: false,
+export const useAuthStore = create<AuthState>((set) => ({
+  user: null,
+  accessToken: null,
+  isAuthenticated: false,
 
-      setAuth: (user, accessToken) =>
-        set({ user, accessToken, isAuthenticated: true }),
+  setAuth: (user, accessToken) => {
+    broadcastAccessToken(accessToken);
+    set({ user, accessToken, isAuthenticated: true });
+  },
 
-      setAccessToken: (accessToken) =>
-        set({ accessToken }),
+  setAccessToken: (accessToken) => {
+    broadcastAccessToken(accessToken);
+    set({ accessToken });
+  },
 
-      logout: () =>
-        set({ user: null, accessToken: null, isAuthenticated: false }),
-    }),
-    {
-      name: 'devsphere-auth',
-      partialize: (s) => ({ user: s.user, accessToken: s.accessToken, isAuthenticated: s.isAuthenticated }),
-    }
-  )
-);
+  logout: (broadcast = true) => {
+    if (broadcast) broadcastLogout();
+    set({ user: null, accessToken: null, isAuthenticated: false });
+  },
+}));
+
+subscribeToAuthMessages((message) => {
+  if (message.type === 'access-token') {
+    useAuthStore.setState({ accessToken: message.token });
+    return;
+  }
+  useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false });
+});

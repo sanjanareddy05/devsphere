@@ -10,6 +10,7 @@ const REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES_IN || '7d';
 export interface TokenPayload {
   userId: string;
   email: string;
+  name?: string;
 }
 
 export function signAccessToken(payload: TokenPayload): string {
@@ -17,7 +18,10 @@ export function signAccessToken(payload: TokenPayload): string {
 }
 
 export function signRefreshToken(payload: TokenPayload): string {
-  return jwt.sign(payload, REFRESH_SECRET, { expiresIn: REFRESH_EXPIRES } as jwt.SignOptions);
+  return jwt.sign(payload, REFRESH_SECRET, {
+    expiresIn: REFRESH_EXPIRES,
+    jwtid: crypto.randomUUID(),
+  } as jwt.SignOptions);
 }
 
 export function verifyAccessToken(token: string): TokenPayload {
@@ -33,8 +37,10 @@ export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function getRefreshExpiry(): Date {
-  const d = new Date();
-  d.setDate(d.getDate() + 7);
-  return d;
+export function getRefreshExpiry(token: string): Date {
+  const payload = jwt.decode(token);
+  if (typeof payload !== 'object' || payload === null || typeof payload.exp !== 'number') {
+    throw new Error('Refresh token does not contain an expiration time');
+  }
+  return new Date(payload.exp * 1000);
 }
