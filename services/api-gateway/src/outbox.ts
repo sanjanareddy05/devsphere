@@ -8,6 +8,7 @@ interface OutboxEvent {
   event_type: string;
   payload: EmailNotification;
   attempts: number;
+  claim_token: string;
 }
 
 const claimBatchSize = 20;
@@ -78,10 +79,11 @@ async function dispatchBatch(pool: Pool): Promise<void> {
      SET status = 'processing',
          attempts = events.attempts + 1,
          processing_at = now(),
+           claim_token = md5(random()::text || clock_timestamp()::text || events.id::text),
          last_error = NULL
      FROM candidates
      WHERE events.id = candidates.id
-     RETURNING events.id, events.event_type, events.payload, events.attempts`,
+       RETURNING events.id, events.event_type, events.payload, events.attempts, events.claim_token`,
     [claimBatchSize, processingLeaseMs]
   );
 
@@ -97,9 +99,9 @@ async function publishOutboxEvent(pool: Pool, event: OutboxEvent): Promise<void>
     await pool.query(
       `UPDATE api_gateway.outbox_events
        SET status = 'published', published_at = now(), processing_at = NULL,
-           payload = '{}'::jsonb, last_error = NULL
-       WHERE id = $1 AND status = 'processing'`,
-      [event.id]
+           claim_token = NULL, payload = '{}'::jsonb, last_error = NULL
+       WHERE id = $1 AND status = 'processing' AND claim_token = $2`,
+      [event.id, event.claim_token]
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown outbox publication error';
@@ -110,9 +112,9 @@ async function publishOutboxEvent(pool: Pool, event: OutboxEvent): Promise<void>
     await pool.query(
       `UPDATE api_gateway.outbox_events
        SET status = 'failed', next_retry_at = now() + ($2::bigint * interval '1 millisecond'),
-           processing_at = NULL, last_error = $3
-       WHERE id = $1 AND status = 'processing'`,
-      [event.id, retryDelayMs, message.slice(0, 2000)]
+           processing_at = NULL, claim_token = NULL, last_error = $3
+       WHERE id = $1 AND status = 'processing' AND claim_token = $4`,
+      [event.id, retryDelayMs, message.slice(0, 2000), event.claim_token]
     );
     console.error('[outbox] publication failed; retry scheduled', {
       eventId: event.id,
